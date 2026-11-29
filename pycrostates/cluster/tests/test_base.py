@@ -2,8 +2,13 @@
 
 import numpy as np
 import pytest
+from mne import create_info
+from mne.io import RawArray
+from numpy.testing import assert_allclose
 
+from pycrostates.cluster import AAHCluster, ModKMeans
 from pycrostates.cluster._base import _BaseCluster
+from pycrostates.metrics import calinski_harabasz_score, davies_bouldin_score
 
 
 # pylint: disable=protected-access
@@ -193,3 +198,29 @@ def test_warn_unconverged(caplog):
     assert "did not converge" not in caplog.text
     _BaseCluster._warn_unconverged(5, 200)
     assert "did not converge on 5 samples (2.50% of the data)" in caplog.text
+
+
+def test_reorder_clusters_non_involution():
+    """Test that reorder_clusters maps labels to the new cluster positions."""
+    rng = np.random.default_rng(42)
+    info = create_info([f"EEG{i}" for i in range(8)], 100.0, "eeg")
+    raw = RawArray(rng.standard_normal((8, 300)), info, verbose=False)
+
+    order = [1, 2, 0, 3]  # 3-cycle where order != order^-1
+    for cluster in (
+        ModKMeans(n_clusters=4, n_init=5, random_state=42),
+        AAHCluster(n_clusters=4),
+    ):
+        cluster.fit(raw, verbose=False)
+        labels_before = cluster.labels_.copy()
+        centers_before = cluster.cluster_centers_[labels_before]
+        ch_before = calinski_harabasz_score(cluster)
+        db_before = davies_bouldin_score(cluster)
+
+        cluster.reorder_clusters(order=order)
+
+        assert_allclose(cluster.cluster_centers_[cluster.labels_], centers_before)
+        for new_idx, old_idx in enumerate(order):
+            assert np.all(cluster.labels_[labels_before == old_idx] == new_idx)
+        assert_allclose(calinski_harabasz_score(cluster), ch_before)
+        assert_allclose(davies_bouldin_score(cluster), db_before)

@@ -442,8 +442,8 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
         self._cluster_centers_ = self._cluster_centers_[order]
         self._cluster_names = [self._cluster_names[k] for k in order]
         new_labels = np.full(self._labels_.shape, -1)
-        for k in range(0, self.n_clusters):
-            new_labels[self._labels_ == k] = order[k]
+        for new_idx, old_idx in enumerate(order):
+            new_labels[self._labels_ == old_idx] = new_idx
         self._labels_ = new_labels
 
     def invert_polarity(
