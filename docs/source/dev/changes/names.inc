@@ -9,3 +9,5 @@
 .. _Armen Bagdasarov: https://github.com/armenbagdasarov
 
 .. _Rohan Kandasamy: https://github.com/dr-r-kan
+
+.. _Chen-Yang Su: https://github.com/cysu
