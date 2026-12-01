@@ -23,6 +23,7 @@ Enhancements
 
 Bugs
 ~~~~
+- Fix :meth:`~pycrostates.cluster.ModKMeans.reorder_clusters` assigning wrong labels when the new order is not a simple swap of clusters, e.g. when reordering with a ``template`` (:pr:`306` by `Chen-Yang Su`_).
 - Fix label smoothing hanging indefinitely when the iterations oscillate between two segmentations, and cap the number of iterations (:pr:`274` by `Victor Férat`_).
 - Update compensation_grade value in tests for mne.version >= 1.13 (:pr:`296` by `Victor Férat`_).
 - Update montage name from ``standard_1020`` to ``colin27_1005`` for mne.version >= 1.13 (:pr:`276` by `Victor Férat`_).
