@@ -10,11 +10,12 @@ import pytest
 from matplotlib.figure import Figure
 from mne import Annotations, Epochs, create_info, make_fixed_length_events
 from mne._fiff.pick import _picks_to_idx
+from mne.annotations import _annotations_starts_stops
 from mne.channels import DigMontage
 from mne.datasets import testing
 from mne.io import RawArray, read_raw_fif
 from mne.utils import check_version
-from numpy.testing import assert_allclose
+from numpy.testing import assert_allclose, assert_array_equal
 
 from pycrostates import __version__
 from pycrostates.cluster import ModKMeans
@@ -863,15 +864,20 @@ def test_predict_default(caplog):
         (0.5, 3, 5),
     ],
 )
-def test_predict_parameter_combinations(min_corr, factor, min_segment_length):
+@pytest.mark.parametrize("min_segment_method", ["basic", "ranked"])
+def test_predict_parameter_combinations(
+    min_corr, factor, min_segment_length, min_segment_method
+):
     """Test combinations of correlation and temporal rejection parameters."""
     segmentation = ModK.predict(
         raw_eeg,
         min_corr=min_corr,
         factor=factor,
         min_segment_length=min_segment_length,
+        min_segment_method=min_segment_method,
         reject_edges=False,
     )
+    assert segmentation.predict_parameters["min_segment_method"] == (min_segment_method)
     labels = segmentation._labels
 
     if min_corr is not None:
@@ -886,6 +892,64 @@ def test_predict_parameter_combinations(min_corr, factor, min_segment_length):
         for label, segment in segments[1:-1]:
             if label != -1:
                 assert len(segment) >= min_segment_length
+
+
+@pytest.mark.parametrize("min_segment_method", ["basic", "ranked"])
+def test_predict_min_segment_method_epochs(min_segment_method):
+    """Test short segment rejection methods on epochs."""
+    segmentation = ModK.predict(
+        epochs_eeg,
+        factor=0,
+        min_segment_length=5,
+        min_segment_method=min_segment_method,
+        reject_edges=False,
+    )
+    for labels in segmentation._labels:
+        segments = [(label, list(group)) for label, group in groupby(labels)]
+        for label, segment in segments[1:-1]:
+            if label != -1:
+                assert 5 <= len(segment)
+
+
+@pytest.mark.parametrize("min_segment_method", ["basic", "ranked"])
+@pytest.mark.parametrize("reject_edges", [True, False])
+def test_predict_reject_by_annotation_blocks(min_segment_method, reject_edges):
+    """Test that good blocks between BAD annotations are processed independently.
+
+    The BAD boundaries are treated as the edges of the recording: each good block is
+    segmented as if it was cropped from the recording.
+    """
+    raw_ = raw_eeg.copy()
+    raw_.set_annotations(Annotations([2.5, 6], [1, 0.5], "bad"))
+    kwargs = dict(
+        factor=0,
+        min_segment_length=5,
+        min_segment_method=min_segment_method,
+        reject_edges=reject_edges,
+    )
+    labels = ModK.predict(raw_, reject_by_annotation=True, **kwargs)._labels
+    onsets, ends = _annotations_starts_stops(raw_, ["BAD"], invert=True)
+    assert len(onsets) == 3
+    good = np.zeros(labels.size, dtype=bool)
+    for onset, end in zip(onsets, ends, strict=True):
+        good[onset:end] = True
+        block = raw_eeg.copy().crop(raw_eeg.times[onset], raw_eeg.times[end - 1])
+        assert block.n_times == end - onset
+        expected = ModK.predict(block, reject_by_annotation=False, **kwargs)._labels
+        assert_array_equal(labels[onset:end], expected)
+    assert np.all(labels[~good] == -1)
+
+
+def test_predict_min_segment_method_default(caplog):
+    """Test the default short segment rejection method."""
+    caplog.clear()
+    segmentation = ModK.predict(raw_eeg, factor=0, min_segment_length=5)
+    assert segmentation.predict_parameters["min_segment_method"] == "basic"
+    basic = ModK.predict(
+        raw_eeg, factor=0, min_segment_length=5, min_segment_method="basic"
+    )
+    assert np.array_equal(segmentation._labels, basic._labels)
+    assert "is not part of the default set of keys" not in caplog.text
 
 
 def test_picks_fit_predict(caplog):
@@ -1068,6 +1132,8 @@ def test_predict_invalid_arguments():
         ModK.predict(raw_eeg, tol="0")
     with pytest.raises(TypeError, match="'min_segment_length' must be an instance of "):
         ModK.predict(raw_eeg, min_segment_length="0")
+    with pytest.raises(ValueError, match="Invalid value for the 'min_segment_method'"):
+        ModK.predict(raw_eeg, min_segment_length=5, min_segment_method="101")
     with pytest.raises(ValueError, match="'reject_by_annotation' can be"):
         ModK.predict(raw_eeg, reject_by_annotation="101")
 

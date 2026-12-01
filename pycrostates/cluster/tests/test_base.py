@@ -90,6 +90,105 @@ def test_reject_short_segments_ranked():
     assert_array_equal(segmentation, [0, 0, 1, 1, 1, 3, 3, 3, 2, 2, 2, 2, 2])
 
 
+# one-hot maps on 5 channels: |corr| is 1 with itself and 0.25 with the others
+_MAPS = np.eye(5)[:4]
+
+
+def _ranked(segmentation, data, min_segment_length):
+    return _BaseCluster._reject_short_segments_ranked(
+        np.array(segmentation), data, _MAPS, min_segment_length
+    )
+
+
+def test_reject_short_segments_ranked_order():
+    """Test that the shortest segments are rejected first."""
+    segmentation = [0] * 5 + [1] * 2 + [2] + [3] * 5
+    data = _MAPS[[0] * 5 + [1] * 3 + [3] * 5].T  # singleton 2 looks like map 1
+    # ranked: the singleton is merged into the 1 segment, which becomes long enough
+    assert_array_equal(_ranked(segmentation, data, 3), [0] * 5 + [1] * 3 + [3] * 5)
+    # basic: the 1 segment is processed first, from left to right
+    basic = _BaseCluster._reject_short_segments_basic(np.array(segmentation), data, 3)
+    assert_array_equal(basic, [0] * 5 + [2] * 3 + [3] * 5)
+
+
+def test_reject_short_segments_ranked_tie_on_length():
+    """Test that equal length segments are ranked by correlation with their map."""
+    segmentation = [0] * 4 + [1] + [2] + [3] * 4
+    data = _MAPS[[0] * 4 + [1] + [3] + [3] * 4].T.astype(float)
+    data[:, 4] += 0.5 * _MAPS[2]  # singleton 1: map 1 with some map 2
+    # the singleton 2 correlates the least with its map, it is processed first and
+    # merged into 3; then singleton 1 has equal correlation with maps 0 and 3 and
+    # goes to the left.
+    assert_array_equal(_ranked(segmentation, data, 2), [0] * 5 + [3] * 5)
+
+
+def test_reject_short_segments_ranked_split():
+    """Test the split point of a short segment between 2 labeled neighbours."""
+    segmentation = [0] * 4 + [2] * 4 + [1] * 4
+    data = _MAPS[[0] * 6 + [1] * 6].T
+    assert_array_equal(_ranked(segmentation, data, 5), [0] * 6 + [1] * 6)
+    # equivalent splits: the most balanced one is chosen, favoring the left side
+    data = _MAPS[[0] * 4 + [0, 1, 0, 1] + [1] * 4].T
+    assert_array_equal(_ranked(segmentation, data, 5), [0] * 7 + [1] * 5)
+    # singleton with equal correlation goes to the left
+    segmentation = [0] * 4 + [2] + [1] * 4
+    data = _MAPS[[0] * 4 + [3] + [1] * 4].T
+    assert_array_equal(_ranked(segmentation, data, 2), [0] * 5 + [1] * 4)
+
+
+def test_reject_short_segments_ranked_neighbours():
+    """Test short segments with identical or unlabeled neighbours."""
+    # identical neighbours: merged
+    segmentation = [0] * 4 + [1] * 2 + [0] * 4
+    data = _MAPS[segmentation].T
+    assert_array_equal(_ranked(segmentation, data, 3), [0] * 10)
+    # one unlabeled neighbour: merged in the labeled one, whatever the data
+    segmentation = [0] * 4 + [-1] * 3 + [1] * 2 + [2] * 4
+    data = _MAPS[[0] * 4 + [3] * 3 + [1] * 2 + [2] * 4].T
+    assert_array_equal(_ranked(segmentation, data, 3), [0] * 4 + [-1] * 3 + [2] * 6)
+    segmentation = segmentation[::-1]
+    data = data[:, ::-1]
+    assert_array_equal(_ranked(segmentation, data, 3), [2] * 6 + [-1] * 3 + [0] * 4)
+    # two unlabeled neighbours: set to unlabeled
+    segmentation = [0] * 3 + [-1] * 2 + [1] + [-1] * 2 + [2] * 3
+    data = _MAPS[[0] * 3 + [3] * 2 + [1] + [3] * 2 + [2] * 3].T
+    assert_array_equal(_ranked(segmentation, data, 2), [0] * 3 + [-1] * 5 + [2] * 3)
+
+
+def test_reject_short_segments_ranked_edges():
+    """Test that short edge segments and long segments are left untouched."""
+    segmentation = [1] + [0] * 4 + [2]
+    data = _MAPS[[3] * 6].T
+    assert_array_equal(_ranked(segmentation, data, 3), segmentation)
+    assert_array_equal(_ranked(segmentation, data, 0), segmentation)
+    assert _ranked([], np.zeros((5, 0)), 3).size == 0
+
+
+def test_reject_segments_short_then_edges():
+    """Test that short segments are rejected before the edge segments."""
+    # the short 1 segment looks like map 0 and is absorbed by the first segment,
+    # which is then rejected as an edge segment of unknown duration.
+    segmentation = [0] * 3 + [1] * 2 + [2] * 5 + [3] * 4
+    data = _MAPS[[0] * 5 + [2] * 5 + [3] * 4].T
+    for method in ("basic", "ranked"):
+        out = _BaseCluster._reject_segments(
+            np.array(segmentation), data, _MAPS, 3, method, True
+        )
+        assert_array_equal(out, [-1] * 5 + [2] * 5 + [-1] * 4)
+        out = _BaseCluster._reject_segments(
+            np.array(segmentation), data, _MAPS, 3, method, False
+        )
+        assert_array_equal(out, [0] * 5 + [2] * 5 + [3] * 4)
+
+
+def test_reject_short_segments_invalid_method():
+    """Test the dispatcher with an invalid method."""
+    with pytest.raises(ValueError, match="Unknown method"):
+        _BaseCluster._reject_short_segments(
+            np.array([0, 1, 0]), _MAPS[[0, 1, 0]].T, _MAPS, 2, method="101"
+        )
+
+
 def test_smooth_segmentation_splits_on_unlabeled(monkeypatch):
     """Test that smoothing is applied independently on runs split by -1 labels."""
     # "11111222333-1-1111122233" -> sub-segments of length 11 and 9
