@@ -1,28 +1,32 @@
 name: publish
-
 on:  # yamllint disable-line rule:truthy
   release:
     types: [published]
-  workflow_dispatch:
+
+env:
+  UV_LOCKED: true
 
 jobs:
   pypi:
     timeout-minutes: 10
     runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v7
         with:
           activate-environment: true
           python-version: 3.13
-      - run: uv sync -q --locked --no-default-groups --group stubs
+      - run: uv sync -q --no-default-groups --group stubs
       - run: pycrostates-sys_info --developer
       - run: python tools/stubgen.py
-      - name: Build and publish
-        env:
-          TWINE_USERNAME: __token__
-          TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN  }}
-        run: |
-          uv build
-          uvx twine check --strict dist/*
-          uvx twine upload dist/*
+      - run: uv build
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: dist/*
+          tag_name: ${{ github.event.release.tag_name }}
+      - run: uv publish --trusted-publishing always

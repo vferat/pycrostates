@@ -2657,7 +2657,6 @@ wheels = [
 
 [[package]]
 name = "pycrostates"
-version = "0.7.0"
 source = { editable = "." }
 dependencies = [
     { name = "decorator" },
