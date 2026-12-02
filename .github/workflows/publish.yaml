@@ -20,10 +20,8 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           activate-environment: true
-          python-version: 3.13
-      - run: uv sync -q --no-default-groups --group stubs
+      - run: uv sync -q --no-default-groups
       - run: pycrostates-sys_info --developer
-      - run: python tools/stubgen.py
       - run: uv build
       - uses: softprops/action-gh-release@v3
         with:
