@@ -1,6 +1,6 @@
 [build-system]
 build-backend = 'setuptools.build_meta'
-requires = ['setuptools >= 64.0.0']
+requires = ['setuptools >= 64.0.0', 'setuptools_scm>=8']
 
 [dependency-groups]
 stubs = [
@@ -59,6 +59,7 @@ dependencies = [
   'tomli; python_version < "3.11"',
 ]
 description = 'A simple open source Python package for EEG microstate segmentation.'
+dynamic = ['version']
 keywords = [
   'brain',
   'eeg',
@@ -75,7 +76,6 @@ maintainers = [
 name = 'pycrostates'
 readme = 'README.md'
 requires-python = '>=3.10'
-version = '0.7.0.dev0'
 
 [project.optional-dependencies]
 all = [
@@ -135,6 +135,7 @@ omit = [
 extend_skip_glob = [
   'docs/*',
   'paper/',
+  'pycrostates/_version.py',
   'pycrostates/html_templates/repr/*',
   'setup.py',
   'tutorials/*',
@@ -159,6 +160,7 @@ minversion = '8.0'
 [tool.ruff]
 extend-exclude = [
   'doc',
+  'pycrostates/_version.py',
   'setup.py',
 ]
 line-length = 88
@@ -192,6 +194,10 @@ include-package-data = false
 [tool.setuptools.packages.find]
 exclude = ['pycrostates*tests']
 include = ['pycrostates*']
+
+[tool.setuptools_scm]
+version_file = 'pycrostates/_version.py'
+version_scheme = 'release-branch-semver'
 
 [tool.tomlsort]
 all = true

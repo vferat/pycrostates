@@ -141,3 +141,6 @@ dmypy.json
 junit-results.xml
 docs/source/sg_execution_times.rst
 /validation
+
+# setuptools_scm
+pycrostates/_version.py

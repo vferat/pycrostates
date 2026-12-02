@@ -35,12 +35,9 @@ jobs:
       - uses: ./.github/actions/get-testing-dataset
       - run: pytest pycrostates --cov=pycrostates --cov-report=xml --cov-config=pyproject.toml
       - uses: codecov/codecov-action@v7
+        if: ${{ github.repository == 'vferat/pycrostates' }}
         with:
-          files: ./coverage.xml
-          flags: unittests  # optional
-          name: codecov-umbrella  # optional
           token: ${{ secrets.CODECOV_TOKEN }}
-          verbose: true  # optional (default = false)
 
   pytest-pip-pre:
     timeout-minutes: 30
@@ -66,9 +63,6 @@ jobs:
       - uses: ./.github/actions/get-testing-dataset
       - run: pytest pycrostates --cov=pycrostates --cov-report=xml --cov-config=pyproject.toml
       - uses: codecov/codecov-action@v7
+        if: ${{ github.repository == 'vferat/pycrostates' }}
         with:
-          files: ./coverage.xml
-          flags: unittests  # optional
-          name: codecov-umbrella  # optional
           token: ${{ secrets.CODECOV_TOKEN }}
-          verbose: true  # optional (default = false)
