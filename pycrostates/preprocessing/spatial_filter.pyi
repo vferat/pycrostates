@@ -1,3 +1,4 @@
+from _typeshed import Incomplete
 from mne import BaseEpochs
 from mne.io import BaseRaw
 from scipy.sparse import csr_matrix
@@ -9,6 +10,8 @@ from ..utils._checks import _check_type as _check_type
 from ..utils._checks import _check_value as _check_value
 from ..utils._docs import fill_doc as fill_doc
 from ..utils._logs import logger as logger
+
+montage_name: Incomplete
 
 def _check_adjacency(adjacency, info, ch_type):
     """Check adjacency matrix."""
@@ -89,4 +92,10 @@ def apply_spatial_filter(
     .. footbibliography::
     """
 
-def _channel_spatial_filter(index, data, adjacency_vector, interpolate_matrix): ...
+def _channel_spatial_filter(index, data, adjacency_vector, interpolate_matrix):
+    """Apply spatial filter to a single channel.
+
+    For each channel (given by 'index'), take its neighbours (adjacency_vector==1),
+    drop exactly one max and one min at each time-point (so that the kept count is
+    fixed across time), and then interpolate using those weights.
+    """

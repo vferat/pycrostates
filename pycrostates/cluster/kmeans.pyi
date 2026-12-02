@@ -6,12 +6,13 @@ from mne import BaseEpochs
 from mne.io import BaseRaw
 from numpy.random import Generator
 
+from pycrostates.utils.utils import _compute_gev as _compute_gev
+
 from .._typing import Picks as Picks
 from .._typing import RandomState as RandomState
 from .._typing import ScalarFloatArray as ScalarFloatArray
 from .._typing import ScalarIntArray as ScalarIntArray
 from ..io import ChData as ChData
-from ..utils import _corr_vectors as _corr_vectors
 from ..utils._checks import _check_n_jobs as _check_n_jobs
 from ..utils._checks import _check_random_state as _check_random_state
 from ..utils._checks import _check_type as _check_type
@@ -39,11 +40,9 @@ class ModKMeans(_BaseCluster):
         of two consecutive iterations to declare convergence.
     random_state : None | int | instance of ~numpy.random.RandomState
         A seed for the NumPy random number generator (RNG). If ``None`` (default),
-        the seed will be  obtained from the operating system
-        (see  :class:`~numpy.random.RandomState` for details), meaning it will most
-        likely produce different output every time this function or method is run.
-        To achieve reproducible results, pass a value here to explicitly initialize
-        the RNG with a defined state.
+        NumPy's global :class:`~numpy.random.RandomState` singleton is used.
+        Pass an int to use a new ``RandomState`` seeded with that value, or a
+        ``RandomState`` to control the random-number stream.
 
     References
     ----------
@@ -145,6 +144,7 @@ class ModKMeans(_BaseCluster):
     def _kmeans(
         data: ScalarFloatArray,
         n_clusters: int,
+        ch_type: str,
         max_iter: int,
         random_state: RandomState | Generator,
         tol: int | float,

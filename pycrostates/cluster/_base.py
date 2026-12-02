@@ -442,8 +442,8 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
         self._cluster_centers_ = self._cluster_centers_[order]
         self._cluster_names = [self._cluster_names[k] for k in order]
         new_labels = np.full(self._labels_.shape, -1)
-        for k in range(0, self.n_clusters):
-            new_labels[self._labels_ == k] = order[k]
+        for new_idx, old_idx in enumerate(order):
+            new_labels[self._labels_ == old_idx] = new_idx
         self._labels_ = new_labels
 
     def invert_polarity(
@@ -573,6 +573,7 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
         self,
         inst: BaseRaw | BaseEpochs,
         picks: Picks = None,
+        min_corr: float | None = None,
         factor: int = 0,
         half_window_size: int = 1,
         tol: int | float = 10e-6,
@@ -586,6 +587,45 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
 
         Segment instance into microstate sequence using the segmentation smoothing
         algorithm\ :footcite:p:`Marqui1995`.
+
+        .. note::
+            This method allows several options to alters the segmentation process.
+            Pycrostates will always apply the modifications in the following order:
+
+            1. Reject by annotation (``reject_by_annotation``).
+            2. Reject samples with low correlation (``min_corr``).
+            3. Reject first and last segments (``reject_edges``).
+            4. Temporal smoothing (``factor`` and ``half_window_size``).
+            5. Minimum segment length rejetion (``min_segment_length``).
+
+            Whenever a step creates ``unlabeled`` samples, these samples will be ignored
+            in the next steps.
+
+            Some of these options can achieve similar goals. More specifically,
+            temporal smoothing and minimum segment length rejection are both used to
+            reject short, transient artefacts in the segmentation. Therefore,
+            it is recommended to use only one of these two.
+
+            Since minimum segment length rejetion can reassign timepoints to
+            neighboring segments, it is possible that the final segmentation
+            contains timepoints with correlation smaller than ``min_corr``.
+
+        .. note::
+            The temporal smoothing follows the segmentation smoothing algorithm
+            (Table II) of :footcite:t:`Marqui1995`, with 2 deliberate differences:
+
+            - The neighborhood of a sample includes the sample itself, as in the
+              Matlab implementation of :footcite:t:`Koenig2011`, while the paper
+              excludes it. This favors keeping the current label and makes the
+              smoothing more stable.
+            - Samples near the edges of a segment are smoothed using a truncated
+              window, while the paper leaves the first and last
+              ``half_window_size`` samples unchanged. This matters for the short
+              segments created by ``min_corr`` and ``reject_by_annotation``.
+
+            If the smoothing oscillates between 2 segmentations, the one that best
+            fits the data is kept. A warning is logged if the smoothing does not
+            converge on some of the samples.
 
         Parameters
         ----------
@@ -601,12 +641,29 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
             used during fitting (e.g., ``self.info['ch_names']``). Note that channels in
             ``info['bads']`` will be included if their names or indices are explicitly
             provided.
+        min_corr : float | None
+            All samples with correlation below this value will be set to
+            unlabeled (``-1``).
+            If ``None``, the value is set to ``0`` and no rejection is applied.
+            Default to ``None``.
+
+            .. versionadded:: 0.7.0
+                Before version 0.7.0, the behavior of the function was not to reject
+                any sample, which is equivalent to setting ``min_corr`` to
+                ``0`` or ``None``.
+
         factor : int
             Factor used for label smoothing. ``0`` means no smoothing. Default to 0.
+
+            .. versionchanged:: 0.7
+                For a given ``factor`` value, the effect on segmentation now
+                matches the original Pascual-Marqui :footcite:p:`Marqui1995`
+                implementation.
         half_window_size : int
             Number of samples used for the half window size while smoothing labels. The
             half window size is defined as ``window_size = 2 * half_window_size + 1``.
-            It has no effect if ``factor=0`` (default). Default to 1.
+            The window includes the current sample. It has no effect if ``factor=0``
+            (default). Default to 1.
         tol : float
             Convergence tolerance.
         min_segment_length : int
@@ -760,7 +817,26 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
             inst.info, self._info["ch_names"], none="all", exclude=[]
         )
 
+        # minimum correlation
+        _check_type(
+            min_corr,
+            (
+                "numeric",
+                None,
+            ),
+            item_name="min_corr",
+        )
+        if min_corr is None:
+            min_corr = 0
+        if not 0 <= min_corr < 1:
+            raise ValueError("'min_corr' must be 0 <= min_corr < 1.")
+
         # logging messages
+        if min_corr < 1:
+            logger.info(
+                "Rejecting samples with correlation below %.2f %% (min_corr).",
+                min_corr * 100,
+            )
         if factor == 0:
             logger.info("Segmenting data without smoothing.")
         else:
@@ -782,6 +858,7 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
             segmentation = self._predict_raw(
                 inst,
                 picks_data,
+                min_corr,
                 factor,
                 tol,
                 half_window_size,
@@ -793,6 +870,7 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
             segmentation = self._predict_epochs(
                 inst,
                 picks_data,
+                min_corr,
                 factor,
                 tol,
                 half_window_size,
@@ -805,6 +883,7 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
         self,
         raw: BaseRaw,
         picks_data: ScalarIntArray,
+        min_corr: float,
         factor: int,
         tol: int | float,
         half_window_size: int,
@@ -815,6 +894,7 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
         """Create segmentation for raw."""
         predict_parameters = {
             "factor": factor,
+            "min_corr": min_corr,
             "tol": tol,
             "half_window_size": half_window_size,
             "min_segment_length": min_segment_length,
@@ -831,6 +911,7 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
             # retrieve onsets/ends for BAD annotations
             onsets, ends = _annotations_starts_stops(raw, ["BAD"], invert=True)
             segmentation = np.full(data.shape[-1], -1)
+            n_unconverged = 0
 
             for onset, end in zip(onsets, ends, strict=False):
                 # small segments can't be smoothed
@@ -838,19 +919,21 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
                     continue
 
                 data_ = data[:, onset:end]
-                segment = _BaseCluster._segment(
-                    data_, cluster_centers_, factor, tol, half_window_size
+                segment, n = _BaseCluster._segment(
+                    data_, cluster_centers_, min_corr, factor, tol, half_window_size
                 )
+                n_unconverged += n
                 if reject_edges:
                     segment = _BaseCluster._reject_edge_segments(segment)
                 segmentation[onset:end] = segment
 
         else:
-            segmentation = _BaseCluster._segment(
-                data, cluster_centers_, factor, tol, half_window_size
+            segmentation, n_unconverged = _BaseCluster._segment(
+                data, cluster_centers_, min_corr, factor, tol, half_window_size
             )
             if reject_edges:
                 segmentation = _BaseCluster._reject_edge_segments(segmentation)
+        _BaseCluster._warn_unconverged(n_unconverged, segmentation.size)
 
         if 0 < min_segment_length:
             segmentation = _BaseCluster._reject_short_segments(
@@ -870,6 +953,7 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
         self,
         epochs: BaseEpochs,
         picks_data: ScalarIntArray,
+        min_corr: float,
         factor: int,
         tol: int | float,
         half_window_size: int,
@@ -879,6 +963,7 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
         """Create segmentation for epochs."""
         predict_parameters = {
             "factor": factor,
+            "min_corr": min_corr,
             "tol": tol,
             "half_window_size": half_window_size,
             "min_segment_length": min_segment_length,
@@ -891,10 +976,12 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
         cluster_centers_ = deepcopy(self._cluster_centers_)
 
         segments = []
+        n_unconverged = 0
         for epoch_data in data:
-            segment = _BaseCluster._segment(
-                epoch_data, cluster_centers_, factor, tol, half_window_size
+            segment, n = _BaseCluster._segment(
+                epoch_data, cluster_centers_, min_corr, factor, tol, half_window_size
             )
+            n_unconverged += n
 
             if 0 < min_segment_length:
                 segment = _BaseCluster._reject_short_segments(
@@ -904,6 +991,7 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
                 segment = _BaseCluster._reject_edge_segments(segment)
 
             segments.append(segment)
+        _BaseCluster._warn_unconverged(n_unconverged, data.shape[0] * data.shape[-1])
 
         # Provide properties to copy the arrays
         return EpochsSegmentation(
@@ -919,27 +1007,41 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
     def _segment(
         data: ScalarFloatArray,
         states: ScalarFloatArray,
+        min_corr: float,
         factor: int,
         tol: int | float,
         half_window_size: int,
-    ) -> ScalarIntArray:
-        """Create segmentation. Must operate on a copy of states."""
+    ) -> tuple[ScalarIntArray, int]:
+        """Create segmentation.
+
+        The data is average-referenced without per-sample scaling and the maps are
+        L2-normalized, as in :footcite:t:`Marqui1995`. Must operate on a copy of
+        data and states. Returns the labels and the number of samples on which the
+        smoothing did not converge.
+
+        References
+        ----------
+        .. footbibliography::
+        """
         data -= np.mean(data, axis=0)
-        std = np.std(data, axis=0)
-        std[std == 0] = 1  # std == 0 -> null map
-        data /= std
-
         states -= np.mean(states, axis=1)[:, np.newaxis]
-        states /= np.std(states, axis=1)[:, np.newaxis]
+        states /= np.linalg.norm(states, axis=1, keepdims=True)
 
+        # segment
         labels = np.argmax(np.abs(np.dot(states, data)), axis=0)
 
+        # reject low correlation
+        corr = np.abs(_corr_vectors(states[labels].T, data))
+        labels[corr < min_corr] = -1
+
+        # smooth segmentation
+        n_unconverged = 0
         if factor != 0:
-            labels = _BaseCluster._smooth_segmentation(
+            labels, n_unconverged = _BaseCluster._smooth_segmentation(
                 data, states, labels, factor, tol, half_window_size
             )
 
-        return labels
+        return labels, n_unconverged
 
     @staticmethod
     def _smooth_segmentation(
@@ -949,19 +1051,61 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
         factor: int,
         tol: int | float,
         half_window_size: int,
-    ) -> ScalarIntArray:
-        """Apply smoothing.
+    ) -> tuple[ScalarIntArray, int]:
+        """Apply smoothing independently on each contiguous run of labeled samples.
 
-        Adapted from [1].
+        Unlabeled (-1) samples split the sequence into sub-segments (e.g.
+        ``11111222333-1-1111122233`` gives ``[11111222333]`` and ``[111122233]``)
+        which are smoothed separately and recombined, leaving -1 samples untouched.
+        Returns the smoothed labels and the number of samples in sub-segments on
+        which the smoothing did not converge.
+        """
+        smoothed_labels = labels.copy()
+        n_unconverged = 0
+        boundaries = np.flatnonzero(labels == -1)
+        starts = np.r_[0, boundaries + 1]
+        ends = np.r_[boundaries, labels.size]
+        for start, end in zip(starts, ends, strict=False):
+            if end - start >= 2 * half_window_size + 1:
+                sl = slice(start, end)
+                smoothed_labels[sl], converged = _BaseCluster._smooth_segment(
+                    data[:, sl], states, labels[sl], factor, tol, half_window_size
+                )
+                if not converged:
+                    n_unconverged += end - start
+
+        return smoothed_labels, n_unconverged
+
+    @staticmethod
+    def _smooth_segment(
+        data: ScalarFloatArray,
+        states: ScalarFloatArray,
+        labels: ScalarIntArray,
+        factor: int,
+        tol: int | float,
+        half_window_size: int,
+        max_iter: int = 1000,
+    ) -> tuple[ScalarIntArray, bool]:
+        """Apply smoothing on a segment containing no -1 labels.
+
+        Adapted from :footcite:p:`Marqui1995` (Table II), with 2 deliberate
+        differences:
+
+        - The neighbor count ``Nb`` includes the current sample ``t``, as in
+          ``SmoothLabels.m`` from :footcite:t:`Koenig2011`, while the paper excludes
+          it. This adds a bonus of ``factor`` to the current label, which dampens
+          oscillations of the synchronous update.
+        - All samples are updated, using a truncated window near the edges of the
+          segment, while the paper keeps the first and last ``half_window_size``
+          labels unchanged. This matters for the short segments created by
+          ``min_corr``.
+
+        Expects average-referenced data and unit-norm states. Returns the smoothed
+        labels and whether the smoothing converged within ``max_iter`` iterations.
 
         References
         ----------
-        .. [1] R. D. Pascual-Marqui, C. M. Michel and D. Lehmann.
-               Segmentation of brain electrical activity into microstates:
-               model estimation and validation.
-               IEEE Transactions on Biomedical Engineering,
-               vol. 42, no. 7, pp. 658-665, July 1995,
-               https://doi.org/10.1109/10.391164.
+        .. footbibliography::
         """
         Ne, Nt = data.shape
         Nu = states.shape[0]
@@ -973,15 +1117,28 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
         e = np.sum(Vvar - np.sum(np.dot(w.T, states).T * data, axis=0) ** 2) / (
             Nt * (Ne - 1)
         )
+        # the window includes the current sample, see docstring
         window = np.ones((1, 2 * half_window_size + 1))
 
         S0 = 0
-        while True:
+        prev_labels = None
+        for _ in range(max_iter):
             Nb = convolve2d(w, window, mode="same")
             x = (np.tile(Vvar, (Nu, 1)) - (np.dot(states, data)) ** 2) / (
                 2 * e * (Ne - 1)
             ) - factor * Nb
             dlt = np.argmin(x, axis=0)
+
+            # the synchronous update can oscillate between 2 labelings, in which
+            # case we keep the one with the lowest residual variance.
+            if prev_labels is not None and np.array_equal(dlt, prev_labels):
+                Sp = np.sum(
+                    Vvar - np.sum(states[prev_labels].T * data, axis=0) ** 2
+                ) / (Nt * (Ne - 1))
+                if Sp < S0:
+                    labels = prev_labels
+                break
+            prev_labels = labels
 
             labels = dlt
             w = np.zeros((Nu, Nt))
@@ -992,8 +1149,22 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
             if np.abs(Su - S0) <= np.abs(tol * Su):
                 break
             S0 = Su
+        else:
+            return labels, False
 
-        return labels
+        return labels, True
+
+    @staticmethod
+    def _warn_unconverged(n_unconverged: int, n_samples: int) -> None:
+        """Warn if the smoothing did not converge on some of the samples."""
+        if n_unconverged == 0:
+            return
+        logger.warning(
+            "Label smoothing did not converge on %i samples (%.2f%% of the data). "
+            "The labels from the last iteration are used for these samples.",
+            n_unconverged,
+            100 * n_unconverged / n_samples,
+        )
 
     @staticmethod
     def _reject_short_segments(

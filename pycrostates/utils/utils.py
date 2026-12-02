@@ -4,6 +4,8 @@ from copy import deepcopy
 
 import numpy as np
 
+from pycrostates.preprocessing.extract_gfp_peaks import _GFP_FUNC
+
 from ._logs import logger
 
 
@@ -51,10 +53,9 @@ def _corr_vectors(A, B, axis=0):
 
 def _distance_matrix(X, Y=None):
     """Distance matrix used in metrics."""
-    distances = np.abs(1 / np.corrcoef(X, Y)) - 1
-    distances = np.nan_to_num(
-        distances, copy=False, nan=10e300, posinf=1e300, neginf=-1e300
-    )
+    distances = 1 - np.abs(np.corrcoef(X, Y))
+    distances = np.nan_to_num(distances, nan=0.0, posinf=1.0, neginf=0.0)
+    distances = np.clip(distances, 0.0, 1.0)
     return distances
 
 
@@ -138,3 +139,12 @@ def _compare_infos(cluster_info, inst_info):
             "Instance to segment into microstates sequence does not have "
             "the same coordinate frames as the instance used for fitting. "
         )
+
+
+def _compute_gev(data, maps, segmentation, ch_type):
+    """Compute Global Explained Variance (GEV)."""
+    gfp_function = _GFP_FUNC[ch_type]
+    gfp = gfp_function(data)
+    ev = _corr_vectors(data, maps[segmentation].T)
+    gev = np.sum((gfp * ev) ** 2 / np.sum(gfp**2))
+    return gev
