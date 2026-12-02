@@ -1,5 +1,6 @@
 from __future__ import annotations  # c.f. PEP 563, PEP 649
 
+import heapq
 from abc import ABC, abstractmethod
 from copy import copy, deepcopy
 from itertools import groupby
@@ -578,6 +579,7 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
         half_window_size: int = 1,
         tol: int | float = 10e-6,
         min_segment_length: int = 0,
+        min_segment_method: str = "basic",
         reject_edges: bool = True,
         reject_by_annotation: bool = True,
         *,
@@ -594,19 +596,29 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
 
             1. Reject by annotation (``reject_by_annotation``).
             2. Reject samples with low correlation (``min_corr``).
-            3. Reject first and last segments (``reject_edges``).
-            4. Temporal smoothing (``factor`` and ``half_window_size``).
-            5. Minimum segment length rejetion (``min_segment_length``).
+            3. Temporal smoothing (``factor`` and ``half_window_size``).
+            4. Minimum segment length rejection (``min_segment_length`` and
+               ``min_segment_method``).
+            5. Reject first and last segments (``reject_edges``).
 
             Whenever a step creates ``unlabeled`` samples, these samples will be ignored
             in the next steps.
+
+            Steps 2 to 5 are applied independently on each epoch, or, for raw
+            instances, on each block of data between ``BAD`` annotations. The
+            boundaries of an epoch or of a block are treated as edges: the segments
+            touching them are never rejected for being too short, since their
+            duration is unknown, and they are set to ``unlabeled`` by
+            ``reject_edges``. As the minimum segment length rejection is applied
+            first, a short segment can be merged into an edge segment and be set to
+            ``unlabeled`` with it.
 
             Some of these options can achieve similar goals. More specifically,
             temporal smoothing and minimum segment length rejection are both used to
             reject short, transient artefacts in the segmentation. Therefore,
             it is recommended to use only one of these two.
 
-            Since minimum segment length rejetion can reassign timepoints to
+            Since minimum segment length rejection can reassign timepoints to
             neighboring segments, it is possible that the final segmentation
             contains timepoints with correlation smaller than ``min_corr``.
 
@@ -670,8 +682,27 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
             Minimum segment length (in samples). If a segment is shorter than this
             value, it will be recursively reasigned to neighbouring segments based on
             absolute spatial correlation.
+        min_segment_method : ``'basic'`` | ``'ranked'``
+            Method used to reject segments shorter than ``min_segment_length``. It has
+            no effect if ``min_segment_length=0`` (default).
+
+            * ``'ranked'``: short segments are processed from shortest to longest
+              (ties are broken by lowest mean absolute correlation with their own
+              cluster center). Each short segment is split at the single point that
+              maximizes the summed absolute spatial correlation of its samples with
+              the left and right neighbouring cluster centers. If one neighbour is
+              unlabeled (``-1``), the whole segment is merged into the labeled one.
+            * ``'basic'``: short segments are processed from left to right. Each
+              sample is reassigned to the left or right neighbouring segment based on
+              its absolute spatial correlation with the adjacent data samples.
+
+            Default to ``'basic'``.
+
+            .. versionadded:: 0.7.0
         reject_edges : bool
-            If ``True``, set first and last segments to unlabeled.
+            If ``True``, set first and last segments to unlabeled. For raw instances
+            with ``reject_by_annotation``, this applies to the first and last segments
+            of each block of data between ``BAD`` annotations.
         %(reject_by_annotation_raw)s
         %(verbose)s
 
@@ -694,6 +725,9 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
         _check_type(half_window_size, ("int",), item_name="half_window_size")
         _check_type(tol, ("numeric",), item_name="tol")
         _check_type(min_segment_length, ("int",), item_name="min_segment_length")
+        _check_value(
+            min_segment_method, ("basic", "ranked"), item_name="min_segment_method"
+        )
         _check_type(reject_edges, (bool,), item_name="reject_edges")
         _check_type(
             reject_by_annotation,
@@ -863,6 +897,7 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
                 tol,
                 half_window_size,
                 min_segment_length,
+                min_segment_method,
                 reject_edges,
                 reject_by_annotation,
             )
@@ -875,6 +910,7 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
                 tol,
                 half_window_size,
                 min_segment_length,
+                min_segment_method,
                 reject_edges,
             )
         return segmentation
@@ -888,6 +924,7 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
         tol: int | float,
         half_window_size: int,
         min_segment_length: int,
+        min_segment_method: str,
         reject_edges: bool,
         reject_by_annotation: bool,
     ) -> RawSegmentation:
@@ -898,6 +935,7 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
             "tol": tol,
             "half_window_size": half_window_size,
             "min_segment_length": min_segment_length,
+            "min_segment_method": min_segment_method,
             "reject_edges": reject_edges,
             "reject_by_annotation": reject_by_annotation,
         }
@@ -918,27 +956,35 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
                 if factor != 0 and end - onset < 2 * half_window_size + 1:
                     continue
 
+                # each good block is processed independently: the BAD boundaries
+                # are treated as the edges of the recording.
                 data_ = data[:, onset:end]
                 segment, n = _BaseCluster._segment(
                     data_, cluster_centers_, min_corr, factor, tol, half_window_size
                 )
                 n_unconverged += n
-                if reject_edges:
-                    segment = _BaseCluster._reject_edge_segments(segment)
-                segmentation[onset:end] = segment
+                segmentation[onset:end] = _BaseCluster._reject_segments(
+                    segment,
+                    data_,
+                    cluster_centers_,
+                    min_segment_length,
+                    min_segment_method,
+                    reject_edges,
+                )
 
         else:
             segmentation, n_unconverged = _BaseCluster._segment(
                 data, cluster_centers_, min_corr, factor, tol, half_window_size
             )
-            if reject_edges:
-                segmentation = _BaseCluster._reject_edge_segments(segmentation)
-        _BaseCluster._warn_unconverged(n_unconverged, segmentation.size)
-
-        if 0 < min_segment_length:
-            segmentation = _BaseCluster._reject_short_segments(
-                segmentation, data, min_segment_length
+            segmentation = _BaseCluster._reject_segments(
+                segmentation,
+                data,
+                cluster_centers_,
+                min_segment_length,
+                min_segment_method,
+                reject_edges,
             )
+        _BaseCluster._warn_unconverged(n_unconverged, segmentation.size)
 
         # Provide properties to copy the arrays
         return RawSegmentation(
@@ -958,6 +1004,7 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
         tol: int | float,
         half_window_size: int,
         min_segment_length: int,
+        min_segment_method: str,
         reject_edges: bool,
     ) -> EpochsSegmentation:
         """Create segmentation for epochs."""
@@ -967,6 +1014,7 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
             "tol": tol,
             "half_window_size": half_window_size,
             "min_segment_length": min_segment_length,
+            "min_segment_method": min_segment_method,
             "reject_edges": reject_edges,
         }
 
@@ -982,15 +1030,16 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
                 epoch_data, cluster_centers_, min_corr, factor, tol, half_window_size
             )
             n_unconverged += n
-
-            if 0 < min_segment_length:
-                segment = _BaseCluster._reject_short_segments(
-                    segment, epoch_data, min_segment_length
+            segments.append(
+                _BaseCluster._reject_segments(
+                    segment,
+                    epoch_data,
+                    cluster_centers_,
+                    min_segment_length,
+                    min_segment_method,
+                    reject_edges,
                 )
-            if reject_edges:
-                segment = _BaseCluster._reject_edge_segments(segment)
-
-            segments.append(segment)
+            )
         _BaseCluster._warn_unconverged(n_unconverged, data.shape[0] * data.shape[-1])
 
         # Provide properties to copy the arrays
@@ -1167,7 +1216,60 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
         )
 
     @staticmethod
+    def _reject_segments(
+        segmentation: ScalarIntArray,
+        data: ScalarFloatArray,
+        cluster_centers: ScalarFloatArray,
+        min_segment_length: int,
+        min_segment_method: str,
+        reject_edges: bool,
+    ) -> ScalarIntArray:
+        """Reject short segments, then edge segments, on a continuous recording.
+
+        The short segments are rejected first so that the edge segments, whose
+        duration is unknown because they are cut, can still absorb their short
+        neighbours before being set to unlabeled.
+        """
+        if 0 < min_segment_length:
+            segmentation = _BaseCluster._reject_short_segments(
+                segmentation,
+                data,
+                cluster_centers,
+                min_segment_length,
+                method=min_segment_method,
+            )
+        if reject_edges:
+            segmentation = _BaseCluster._reject_edge_segments(segmentation)
+        return segmentation
+
+    @staticmethod
     def _reject_short_segments(
+        segmentation: ScalarIntArray,
+        data: ScalarFloatArray,
+        cluster_centers: ScalarFloatArray,
+        min_segment_length: int,
+        method: str,
+    ) -> ScalarIntArray:
+        """Reject segments that are too short.
+
+        Reject segments that are too short by replacing the labels with the adjacent
+        labels based on data correlation.
+        """
+        if method == "basic":
+            return _BaseCluster._reject_short_segments_basic(
+                segmentation, data, min_segment_length
+            )
+        if method == "ranked":
+            return _BaseCluster._reject_short_segments_ranked(
+                segmentation, data, cluster_centers, min_segment_length
+            )
+        raise ValueError(
+            f"Unknown method '{method}' to reject short segments. "
+            "Supported methods are 'basic' and 'ranked'."
+        )
+
+    @staticmethod
+    def _reject_short_segments_basic(
         segmentation: ScalarIntArray,
         data: ScalarFloatArray,
         min_segment_length: int,
@@ -1236,6 +1338,134 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
                 break
             else:
                 break  # stop while loop because all segments are long enough
+
+        return segmentation
+
+    @staticmethod
+    def _reject_short_segments_ranked(
+        segmentation: ScalarIntArray,
+        data: ScalarFloatArray,
+        cluster_centers: ScalarFloatArray,
+        min_segment_length: int,
+    ) -> ScalarIntArray:
+        """Reject segments that are too short, from the shortest to the longest.
+
+        Short interior segments are processed from shortest to longest, ties being
+        broken by lowest mean absolute correlation with their own cluster center. Each
+        one is split at the point maximizing the summed absolute correlation of its
+        samples with the left and right neighbouring cluster centers. If only one
+        neighbour is labeled, the segment is merged into it.
+        """
+        segmentation = np.array(segmentation, copy=True)
+        n_samples = segmentation.size
+        if n_samples == 0 or min_segment_length <= 0:
+            return segmentation
+
+        def _find_segments(arr):
+            """Return the start, end (inclusive) and label of each segment."""
+            cp = np.flatnonzero(np.diff(arr)) + 1
+            starts = np.r_[0, cp]
+            ends = np.r_[cp, arr.size] - 1
+            return starts, ends, arr[starts]
+
+        starts, ends, labels = _find_segments(segmentation)
+        lengths = ends - starts + 1
+        short = (lengths < min_segment_length) & (labels != -1)
+        short[[0, -1]] = False  # edge segments are never rejected
+        if not short.any():
+            return segmentation
+
+        # Only samples from initially short interior labeled segments can be
+        # reassigned: labels are only changed within a rejected segment, so a run
+        # containing a sample of a long, edge or unlabeled segment never becomes
+        # eligible. The absolute correlation with every cluster center is thus
+        # computed once and only for those samples.
+        idx = np.flatnonzero(np.repeat(short, lengths))
+        pos = np.full(n_samples, -1, dtype=np.intp)
+        pos[idx] = np.arange(idx.size)
+        x = data[:, idx]
+        x = x - np.mean(x, axis=0)
+        maps = cluster_centers - np.mean(cluster_centers, axis=1, keepdims=True)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            x /= np.linalg.norm(x, axis=0)
+            maps /= np.linalg.norm(maps, axis=1, keepdims=True)
+        corr = np.nan_to_num(np.abs(maps @ x))  # (n_clusters, n_short_samples)
+
+        def _best_split(left_corr, right_corr):
+            """Number of samples to assign to the left neighbour."""
+            n = left_corr.size
+            score = (
+                np.r_[0, np.cumsum(left_corr)]
+                + np.r_[np.cumsum(right_corr[::-1])[::-1], 0]
+            )
+            # among equivalent splits, pick the most balanced one, favoring left
+            candidates = np.flatnonzero(score.max() - 1e-8 <= score)[::-1]
+            return candidates[np.argmin(np.abs(2 * candidates - n))]
+
+        # segment store: id -> [start, end (inclusive), label, prev_id, next_id, alive]
+        segs = {}
+        heap = []
+
+        def _new_segments(seg_starts, seg_ends, seg_labels, prev_id, next_id):
+            """Create linked segments and push the eligible ones on the heap."""
+            ids = list(range(len(segs), len(segs) + seg_starts.size))
+            for k, (sid, s, e, label) in enumerate(
+                zip(ids, seg_starts, seg_ends, seg_labels, strict=True)
+            ):
+                p = ids[k - 1] if 0 < k else prev_id
+                n = ids[k + 1] if k < len(ids) - 1 else next_id
+                segs[sid] = [s, e, label, p, n, True]
+                length = e - s + 1
+                if (
+                    s != 0
+                    and e != n_samples - 1
+                    and label != -1
+                    and length < min_segment_length
+                ):
+                    mean_corr = float(np.mean(corr[label, pos[s : e + 1]]))
+                    heapq.heappush(heap, (length, mean_corr, s, sid))
+            if prev_id is not None:
+                segs[prev_id][4] = ids[0]
+            if next_id is not None:
+                segs[next_id][3] = ids[-1]
+
+        _new_segments(starts, ends, labels, None, None)
+
+        while heap:
+            sid = heapq.heappop(heap)[-1]
+            if not segs[sid][5]:
+                continue  # stale entry
+            left, right, _, prev_id, next_id, _ = segs[sid]
+            label_left = segs[prev_id][2]
+            label_right = segs[next_id][2]
+
+            if label_left == label_right or label_right == -1:
+                segmentation[left : right + 1] = label_left
+            elif label_left == -1:
+                segmentation[left : right + 1] = label_right
+            else:
+                p = pos[left : right + 1]
+                k = _best_split(corr[label_left, p], corr[label_right, p])
+                segmentation[left : left + k] = label_left
+                segmentation[left + k : right + 1] = label_right
+
+            # local repair over [prev.start, next.end]
+            repair_start = segs[prev_id][0]
+            repair_end = segs[next_id][1]
+            outer_prev = segs[prev_id][3]
+            outer_next = segs[next_id][4]
+            segs[prev_id][5] = segs[sid][5] = segs[next_id][5] = False  # retire
+
+            r_starts, r_ends, r_labels = _find_segments(
+                segmentation[repair_start : repair_end + 1]
+            )
+            _new_segments(
+                repair_start + r_starts,
+                repair_start + r_ends,
+                r_labels,
+                outer_prev,
+                outer_next,
+            )
 
         return segmentation
 
