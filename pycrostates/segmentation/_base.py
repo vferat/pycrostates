@@ -375,6 +375,7 @@ class _BaseSegmentation(ABC):
             "tol",
             "half_window_size",
             "min_segment_length",
+            "min_segment_method",
             "reject_edges",
             "reject_by_annotation",
         )
