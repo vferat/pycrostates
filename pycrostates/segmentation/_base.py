@@ -3,6 +3,7 @@
 from __future__ import annotations  # c.f. PEP 563, PEP 649
 
 import itertools
+import warnings
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
@@ -91,7 +92,9 @@ class _BaseSegmentation(ABC):
             inst_repr=self._inst._repr_html_(),
         )
 
-    def compute_parameters(self, norm_gfp: bool = True, return_dist: bool = False):
+    def compute_parameters(
+        self, norm_gfp: bool | None = None, return_dist: bool = False
+    ):
         """Compute microstate parameters.
 
         .. warning::
@@ -103,8 +106,13 @@ class _BaseSegmentation(ABC):
 
         Parameters
         ----------
-        norm_gfp : bool
-            If True, the :term:`global field power` (GFP) is normalized.
+        norm_gfp : bool | None
+            This argument has no effect on the parameters, since the global explained
+            variance is a ratio in which the normalization of the
+            :term:`global field power` (GFP) cancels out.
+
+            .. deprecated:: 0.8
+                ``norm_gfp`` is deprecated and will be removed in a future version.
         return_dist : bool
             If True, return the parameters distributions.
 
@@ -136,7 +144,14 @@ class _BaseSegmentation(ABC):
               durations of each segments assigned to a given state. Each value is
               expressed in seconds (s).
         """
-        _check_type(norm_gfp, (bool,), "norm_gfp")
+        _check_type(norm_gfp, (bool, None), "norm_gfp")
+        if norm_gfp is not None:
+            warnings.warn(
+                "The argument 'norm_gfp' has no effect. It is deprecated and will be "
+                "removed in a future version.",
+                FutureWarning,
+                stacklevel=2,
+            )
         _check_type(return_dist, (bool,), "return_dist")
 
         # retrieve sampling frequency for convenience
@@ -167,10 +182,6 @@ class _BaseSegmentation(ABC):
         _check_value(ch_type, _GFP_FUNC, "ch_type")
         gfp_function = _GFP_FUNC[ch_type]
         gfp = gfp_function(data)
-
-        if norm_gfp:
-            labeled = np.argwhere(labels != -1)  # ignore unlabeled segments
-            gfp /= np.linalg.norm(gfp[labeled])  # normalize
 
         segments = [(s, list(group)) for s, group in itertools.groupby(labels)]
 

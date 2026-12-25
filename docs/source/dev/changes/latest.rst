@@ -18,3 +18,8 @@ Bugs
 ~~~~
 
 - Raise an error when several clusters share the same name, instead of silently dropping parameters in :meth:`~pycrostates.segmentation.RawSegmentation.compute_parameters` (:pr:`313` by `Axel Coiffard-Donaty`_).
+
+API and behavior changes
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+- Deprecate the argument ``norm_gfp`` of :meth:`~pycrostates.segmentation.RawSegmentation.compute_parameters`, which has no effect (:pr:`313` by `Axel Coiffard-Donaty`_).
