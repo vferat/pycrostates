@@ -368,19 +368,20 @@ def _auto_information(
         state_to_ignore = _ensure_int(state_to_ignore, "state_to_ignore")
     log_base = _check_log_base(log_base)
 
+    if labels.size <= k:
+        return np.nan
     nmax = len(labels) - k
-    h1 = _entropy(labels[:nmax], state_to_ignore=state_to_ignore, log_base=log_base)
-    h2 = _entropy(
-        labels[k : k + nmax],
-        state_to_ignore=state_to_ignore,
-        log_base=log_base,
-    )
-    h12 = _joint_entropy(
-        labels[:nmax],
-        labels[k : k + nmax],
-        state_to_ignore=state_to_ignore,
-        log_base=log_base,
-    )
+    x, y = labels[:nmax], labels[k : k + nmax]
+    # The 3 entropies must be estimated on the same pairs of samples, else the
+    # auto-information is biased and can be negative.
+    if state_to_ignore is not None:
+        valid = np.logical_and(x != state_to_ignore, y != state_to_ignore)
+        x, y = x[valid], y[valid]
+    if x.size == 0:
+        return np.nan
+    h1 = _entropy(x, state_to_ignore=state_to_ignore, log_base=log_base)
+    h2 = _entropy(y, state_to_ignore=state_to_ignore, log_base=log_base)
+    h12 = _joint_entropy(x, y, state_to_ignore=state_to_ignore, log_base=log_base)
     a = h1 + h2 - h12
     return a
 
@@ -440,6 +441,12 @@ def auto_information_function(
     return lags, ai
 
 
+def _entropy_rows(histories: ScalarIntArray, log_base: float) -> float:
+    """Compute the Shannon entropy of the distribution of the rows."""
+    _, counts = np.unique(histories, axis=0, return_counts=True)
+    return scipy.stats.entropy(counts, base=log_base)
+
+
 @fill_doc
 def _partial_auto_information(
     labels: ScalarIntArray,
@@ -463,32 +470,28 @@ def _partial_auto_information(
         Partial auto-information for lag k.
     """
     _check_labels(labels)
+    k = _ensure_int(k, "k")
     if state_to_ignore is not None:
         state_to_ignore = _ensure_int(state_to_ignore, "state_to_ignore")
     if k <= 1:
         return _auto_information(
             labels, k, state_to_ignore=state_to_ignore, log_base=log_base
         )
-    h1 = _joint_entropy_history(
-        labels,
-        k,
-        state_to_ignore=state_to_ignore,
-        log_base=log_base,
-    )
-    h2 = _joint_entropy_history(
-        labels,
-        k - 1,
-        state_to_ignore=state_to_ignore,
-        log_base=log_base,
-    )
-    h3 = _joint_entropy_history(
-        labels,
-        k + 1,
-        state_to_ignore=state_to_ignore,
-        log_base=log_base,
-    )
-    p = 2 * h1 - h2 - h3
-    return p
+    log_base = _check_log_base(log_base)
+    if labels.size <= k:
+        return np.nan
+    # The 4 entropies must be estimated on the same (k+1)-histories, else the partial
+    # auto-information is biased and can be negative.
+    histories = np.lib.stride_tricks.sliding_window_view(labels, k + 1)
+    if state_to_ignore is not None:
+        histories = histories[np.all(histories != state_to_ignore, axis=1)]
+    if len(histories) == 0:
+        return np.nan
+    h1 = _entropy_rows(histories[:, 1:], log_base)
+    h2 = _entropy_rows(histories[:, 1:-1], log_base)
+    h3 = _entropy_rows(histories, log_base)
+    h4 = _entropy_rows(histories[:, :-1], log_base)
+    return h1 - h2 - h3 + h4
 
 
 @fill_doc

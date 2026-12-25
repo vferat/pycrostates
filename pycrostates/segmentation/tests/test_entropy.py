@@ -3,6 +3,7 @@ import pytest
 from mne import make_fixed_length_epochs
 from mne.datasets import testing
 from mne.io import read_raw_fif
+from numpy.testing import assert_allclose
 
 from pycrostates.cluster import ModKMeans
 from pycrostates.utils._logs import logger, set_log_level
@@ -249,3 +250,50 @@ def test_partial_auto_information_function():
         ignore_repetitions=True,
         log_base=2,
     )
+
+
+def _markov_chain(n_samples, rng, p_stay=0.9, n_states=4):
+    """Simulate a first-order Markov chain."""
+    jump = rng.random(n_samples) > p_stay
+    steps = np.where(jump, rng.integers(1, n_states, n_samples), 0)
+    return np.cumsum(steps) % n_states
+
+
+def test__auto_information_unlabeled():
+    """Test that isolated labels do not bias the auto-information."""
+    rng = np.random.default_rng(0)
+    sequence = rng.integers(1, 4, 1000)
+    # state 0 is always surrounded by unlabeled samples and never forms a pair
+    labels = np.concatenate([np.tile([0, -1], 1000), np.full(5, -1), sequence])
+    for k in (1, 3, 5):
+        assert_allclose(
+            _auto_information(labels, k), _auto_information(sequence, k), atol=1e-12
+        )
+    for k in (2, 3, 4):
+        # the unlabeled samples do not create valid histories
+        assert_allclose(
+            _partial_auto_information(labels, k),
+            _partial_auto_information(sequence, k),
+            atol=1e-12,
+        )
+
+
+@pytest.mark.parametrize("fraction", [0, 0.05, 0.2])
+def test__partial_auto_information_markov(fraction):
+    """Test that the PAI of a first-order Markov chain vanishes for k >= 2."""
+    rng = np.random.default_rng(0)
+    labels = _markov_chain(50_000, rng)
+    labels[rng.random(labels.size) < fraction] = -1
+    assert _partial_auto_information(labels, 1) > 1
+    for k in (2, 3, 4):
+        pai = _partial_auto_information(labels, k)
+        assert -1e-12 < pai < 0.01
+
+
+def test__auto_information_no_valid_history():
+    """Test lags for which there is no pair of labeled samples."""
+    labels = np.array([0, -1, 1, -1, 2, -1])
+    assert np.isnan(_auto_information(labels, 1))
+    assert np.isnan(_partial_auto_information(labels, 2))
+    assert np.isnan(_auto_information(labels, 10))
+    assert np.isnan(_partial_auto_information(labels, 10))
