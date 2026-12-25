@@ -353,14 +353,19 @@ class _BaseSegmentation(ABC):
         if cluster_names is None:
             return [str(k) for k in range(1, len(cluster_centers_) + 1)]
         else:
-            if len(cluster_centers_) == len(cluster_names):
-                return cluster_names
-            else:
+            if len(cluster_centers_) != len(cluster_names):
                 raise ValueError(
                     "The same number of cluster centers and cluster names "
                     f"should be provided. There are {len(cluster_centers_)} "
                     f"cluster centers and '{len(cluster_names)}' provided."
                 )
+            # the names are used as keys by 'compute_parameters'
+            if len(set(cluster_names)) != len(cluster_names):
+                raise ValueError(
+                    "The cluster names must be unique. "
+                    f"Provided names are {cluster_names}."
+                )
+            return cluster_names
 
     @staticmethod
     def _check_predict_parameters(predict_parameters: dict):

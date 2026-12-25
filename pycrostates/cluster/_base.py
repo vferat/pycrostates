@@ -296,7 +296,7 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
 
         Notes
         -----
-        Operates in-place.
+        Operates in-place. The resulting cluster names must be unique.
         """
         self._check_fit()
 
@@ -318,14 +318,6 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
                     f"{self._n_clusters} elements. Provided '{len(new_names)}'."
                 )
 
-            # sanity-check
-            assert len(self._cluster_names) == len(new_names)
-
-            # convert to dict
-            mapping = {
-                old_name: new_names[k] for k, old_name in enumerate(self._cluster_names)
-            }
-
         else:
             logger.warning(
                 "Either 'mapping' or 'new_names' should not be 'None' for method "
@@ -333,9 +325,14 @@ class _BaseCluster(ABC, ChannelsMixin, ContainsMixin, MontageMixin):
             )
             return
 
-        self._cluster_names = [
-            mapping[name] if name in mapping else name for name in self._cluster_names
-        ]
+        if new_names is None:
+            new_names = [mapping.get(name, name) for name in self._cluster_names]
+        if len(set(new_names)) != len(new_names):
+            raise ValueError(
+                "The cluster names must be unique. The provided names would result in "
+                f"{list(new_names)}."
+            )
+        self._cluster_names = list(new_names)
 
     def reorder_clusters(
         self,

@@ -226,6 +226,8 @@ def test_invalid_segmentation(Segmentation, inst, bad_inst, caplog):
     # values
     with pytest.raises(ValueError, match="number of cluster centers and cluster names"):
         Segmentation(labels, inst, cluster_centers, cluster_names[:2], None)
+    with pytest.raises(ValueError, match="cluster names must be unique"):
+        Segmentation(labels, inst, cluster_centers, ["a", "a", "b", "c"], None)
     with pytest.raises(ValueError, match="should be a 2D array"):
         Segmentation(labels, inst, cluster_centers.flatten(), cluster_names, None)
 
