@@ -52,7 +52,7 @@ class ChData(ChannelsMixin, ContainsMixin, MontageMixin):
                 "Argument 'data' and 'info' do not have the same number of channels."
             )
         self._data = data
-        self._info = info if isinstance(info, ChInfo) else ChInfo(info)
+        self._info = info.copy() if isinstance(info, ChInfo) else ChInfo(info)
 
     def __repr__(self) -> str:  # noqa: D401
         """String representation."""
