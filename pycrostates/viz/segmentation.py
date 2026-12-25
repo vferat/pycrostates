@@ -70,28 +70,20 @@ def plot_raw_segmentation(
     _check_type(block, (bool,), "block")
     show = _ensure_valid_show(show)
 
-    data = raw.get_data(tmin=tmin, tmax=tmax)
+    # make sure shapes are correct
+    if labels.size != raw.times.size:
+        raise ValueError(
+            "Argument 'labels' and 'raw' do not have the same number of samples."
+        )
+
+    data, times = raw.get_data(tmin=tmin, tmax=tmax, return_times=True)
+    # 'times' is a slice of 'raw.times', select the corresponding labels
+    labels = labels[np.searchsorted(raw.times, times)]
 
     ch_type = raw.get_channel_types(unique=True)[0]
     _check_value(ch_type, _GFP_FUNC, "ch_type")
     gfp_function = _GFP_FUNC[ch_type]
     gfp = gfp_function(data)
-    # build times array instead of using raw.times because the time-based
-    # selection in MNE can be a bit funky.
-    if tmin is None:
-        tmin = raw.times[0]
-    times = np.arange(
-        tmin,
-        tmin + gfp.size / raw.info["sfreq"],
-        1 / raw.info["sfreq"],
-    )
-    labels = labels[(times * raw.info["sfreq"]).astype(int)]
-
-    # make sure shapes are correct
-    if data.shape[1] != labels.size:
-        raise ValueError(
-            "Argument 'labels' and 'raw' do not have the same number of samples."
-        )
 
     fig, axes = _plot_segmentation(
         labels,
@@ -269,7 +261,7 @@ def _plot_segmentation(
 
     # plot
     axes.plot(times, gfp, **kwargs)
-    for state, color in zip(state_labels, cmap.colors, strict=False):
+    for state, color in zip(state_labels, cmap(np.arange(n_colors)), strict=True):
         pos = np.where(labels == state)[0]
         if len(pos):
             pos = np.unique([pos, pos + 1])

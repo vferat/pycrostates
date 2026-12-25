@@ -11,3 +11,5 @@
 .. _Rohan Kandasamy: https://github.com/dr-r-kan
 
 .. _Chen-Yang Su: https://github.com/cysu
+
+.. _Axel Coiffard-Donaty: https://github.com/AxelNoun
