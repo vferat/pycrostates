@@ -151,22 +151,16 @@ def _joint_entropy_history(
         state_to_ignore = _ensure_int(state_to_ignore, "state_to_ignore")
     log_base = _check_log_base(log_base)
 
-    # Construct the k-history sequences while ignoring the state
-    histories = []
-    for i in range(len(labels) - k + 1):
-        history = tuple(labels[i : i + k])
-        if state_to_ignore not in history:
-            histories.append(history)
-
-    n_clusters = np.max(labels) + 1
-    # Compute the joint probability distribution
-    joint_dist = np.zeros(tuple(k * [n_clusters]))
-    for i in range(len(labels) - k + 1):  # TODO: check +1 (not in original code)
-        history = tuple(labels[i : i + k])
-        if state_to_ignore not in history:
-            joint_dist[history] += 1.0
-
-    return scipy.stats.entropy(joint_dist.flatten(), base=log_base)
+    if labels.size < k:
+        return np.nan
+    histories = np.lib.stride_tricks.sliding_window_view(labels, k)
+    if state_to_ignore is not None:
+        histories = histories[np.all(histories != state_to_ignore, axis=1)]
+    if len(histories) == 0:
+        return np.nan
+    # count only the observed histories, a dense table has n_clusters**k elements
+    _, counts = np.unique(histories, axis=0, return_counts=True)
+    return scipy.stats.entropy(counts, base=log_base)
 
 
 @fill_doc
@@ -247,7 +241,8 @@ def _excess_entropy_rate(
     ----------
     %(labels_info)s
     history_length : int
-        Maximum history length in sample to estimate the excess entropy rate.
+        Maximum history length in sample to estimate the excess entropy rate. Must be
+        at least ``2``.
     %(state_to_ignore)s
     %(log_base)s
     %(n_jobs)s
@@ -268,6 +263,11 @@ def _excess_entropy_rate(
     _check_labels(labels)
     if state_to_ignore is not None:
         state_to_ignore = _ensure_int(state_to_ignore, "state_to_ignore")
+    if history_length < 2:
+        raise ValueError(
+            "The history length must be at least 2 to fit the entropy rate and the "
+            f"excess entropy. '{history_length}' is invalid."
+        )
     lags = np.arange(1, history_length + 1)
     parallel, p_fun, _ = parallel_func(_joint_entropy_history, n_jobs, total=len(lags))
     runs = parallel(
@@ -276,7 +276,9 @@ def _excess_entropy_rate(
     )
 
     (a, b), residuals, _, _, _ = np.polyfit(lags, runs, 1, full=True)
-    return (a, b, residuals[0], lags, runs)
+    # polyfit does not return residuals for an exact fit, i.e. with 2 points
+    residual = residuals[0] if residuals.size != 0 else 0.0
+    return (a, b, residual, lags, runs)
 
 
 @fill_doc
@@ -302,7 +304,8 @@ def excess_entropy_rate(
     ----------
     %(segmentation)s
     history_length : int
-        Maximum history length in sample to estimate the excess entropy rate.
+        Maximum history length in sample to estimate the excess entropy rate. Must be
+        at least ``2``.
     %(ignore_repetitions)s
     %(log_base)s
     %(n_jobs)s
