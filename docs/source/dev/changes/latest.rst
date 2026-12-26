@@ -17,4 +17,4 @@ Version 0.8
 Bugs
 ~~~~
 
-- Copy the :class:`~pycrostates.io.ChInfo` provided to :class:`~pycrostates.io.ChData`, so that instances returned by :func:`~pycrostates.preprocessing.resample` no longer share their channel information (by `Axel Coiffard-Donaty`_).
+- Copy the :class:`~pycrostates.io.ChInfo` provided to :class:`~pycrostates.io.ChData`, so that instances returned by :func:`~pycrostates.preprocessing.resample` no longer share their channel information (:pr:`316` by `Axel Coiffard-Donaty`_).
