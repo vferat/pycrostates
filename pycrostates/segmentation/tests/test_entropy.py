@@ -3,6 +3,7 @@ import pytest
 from mne import make_fixed_length_epochs
 from mne.datasets import testing
 from mne.io import read_raw_fif
+from numpy.testing import assert_allclose
 
 from pycrostates.cluster import ModKMeans
 from pycrostates.utils._logs import logger, set_log_level
@@ -95,6 +96,25 @@ def test__joint_entropy_history():
     assert isinstance(r, float)
 
 
+def test__joint_entropy_history_values():
+    """Test the joint entropy against known values."""
+    labels = np.array([0, 1, 0, 1, 1])  # 2-histories: 01, 10, 01, 11
+    assert_allclose(_joint_entropy_history(labels, 2), 1.5)
+    # histories which include the ignored state are dropped: 01, 10
+    labels = np.array([0, 1, 0, -1, 1])
+    assert_allclose(_joint_entropy_history(labels, 2), 1.0)
+    # without any valid history, the entropy is not defined
+    assert np.isnan(_joint_entropy_history(np.array([0, -1, 1, -1]), 2))
+    assert np.isnan(_joint_entropy_history(np.array([0, 1, 0]), 4))
+
+
+def test__joint_entropy_history_long():
+    """Test that the memory does not scale with n_clusters**k."""
+    labels = np.tile(np.arange(5), 20)
+    # a dense table would have 5**30 elements
+    assert_allclose(_joint_entropy_history(labels, 30), np.log2(5), atol=1e-2)
+
+
 def test__entropy():
     labels = np.random.randint(-1, 4, 100)
     r_ = _entropy(
@@ -145,6 +165,18 @@ def test__excess_entropy_rate():
         state_to_ignore=None,
         log_base=2,
     )
+
+
+def test__excess_entropy_rate_short_history():
+    """Test the smallest history lengths."""
+    labels = np.random.default_rng(0).integers(0, 4, 1000)
+    a, b, residual, lags, runs = _excess_entropy_rate(labels, history_length=2)
+    assert_allclose(a, runs[1] - runs[0])
+    assert_allclose(b, 2 * runs[0] - runs[1], atol=1e-12)
+    assert residual == 0
+    assert_allclose(lags, [1, 2])
+    with pytest.raises(ValueError, match="must be at least 2"):
+        _excess_entropy_rate(labels, history_length=1)
 
 
 def test_excess_entropy_rate():
