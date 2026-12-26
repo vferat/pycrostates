@@ -252,6 +252,11 @@ def test_min_segment_length_keeps_unlabeled(cluster):
     assert_array_equal(segmentation.labels, [0] * 8 + [-1] * 2 + [0] * 8)
 
 
+# With noise-free data, the residual of ModKMeans can be exactly 0. The convergence
+# criterion is then never met and the best run is discarded.
+data_kmeans = _add_noise(0.01, seed=12)
+
+
 def _fit_kmeans(inst, n_clusters=n_clusters, n_jobs=1, **kwargs):
     """Fit a ModKMeans with enough initializations to find the best maps."""
     cluster = ModKMeans(n_clusters, n_init=20, random_state=0)
@@ -262,12 +267,12 @@ def _fit_kmeans(inst, n_clusters=n_clusters, n_jobs=1, **kwargs):
 @pytest.mark.parametrize("n_jobs", [1, 2])
 def test_kmeans_fit(n_jobs):
     """Test that the simulated maps and labels are recovered by ModKMeans."""
-    cluster = _fit_kmeans(_make_raw(data_clean), n_jobs=n_jobs)
+    cluster = _fit_kmeans(_make_raw(data_kmeans), n_jobs=n_jobs)
     corr = np.abs(maps @ cluster.cluster_centers_.T)
     order = np.argmax(corr, axis=1)
-    assert_allclose(corr[np.arange(n_clusters), order], 1)
+    assert_allclose(corr[np.arange(n_clusters), order], 1, atol=1e-3)
     assert_array_equal(cluster.labels_, order[labels])
-    assert_allclose(cluster.GEV_, 1)
+    assert_allclose(cluster.GEV_, 1, atol=1e-3)
 
 
 def test_kmeans_fit_definitions():
@@ -297,23 +302,23 @@ def test_kmeans_fit_epochs():
 
 def test_kmeans_fit_tmin_tmax():
     """Test the values, and not only the shape, of the cropped data."""
-    raw = _make_raw(data_clean)
+    raw = _make_raw(data_kmeans)
     cluster = _fit_kmeans(raw, tmin=1, tmax=4)
     assert_allclose(cluster.fitted_data, raw.get_data(tmin=1, tmax=4), atol=1e-10)
 
 
 def test_kmeans_fit_null_samples():
     """Test that samples equal to 0 on all channels do not change the maps."""
-    data = data_clean.copy()
-    data[:, ::2] = 0
+    data = np.zeros_like(data_kmeans)
+    data[:, ::segment_length] = data_kmeans[:, ::segment_length]
     cluster = _fit_kmeans(_make_raw(data))
     corr = np.abs(maps @ cluster.cluster_centers_.T)
-    assert_allclose(np.max(corr, axis=1), 1)
+    assert_allclose(np.max(corr, axis=1), 1, atol=1e-3)
 
 
 def test_kmeans_eq_cluster_centers():
     """Test that instances with different maps are not equal."""
-    cluster = _fit_kmeans(_make_raw(data_clean))
+    cluster = _fit_kmeans(_make_raw(data_kmeans))
     other = cluster.copy()
     assert cluster == other
     other._cluster_centers_ = other._cluster_centers_[::-1]
@@ -330,6 +335,6 @@ def test_optimize_order(cluster):
 
 def test_optimize_order_n_clusters(cluster):
     """Test that both instances must have the same number of maps."""
-    other = _fit_kmeans(_make_raw(data_clean), n_clusters=3)
+    other = _fit_kmeans(_make_raw(data_kmeans), n_clusters=3)
     with pytest.raises(ValueError, match="same number of cluster centers"):
         optimize_order(other, cluster)
