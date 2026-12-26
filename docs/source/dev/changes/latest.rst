@@ -17,4 +17,4 @@ Version 0.8
 Bugs
 ~~~~
 
-- Fix plots of :class:`~pycrostates.segmentation.RawSegmentation` which raised an error for some values of ``tmin`` and ``tmax``, and support all matplotlib colormaps in the segmentation plots (:pr:`XXX` by `Axel Coiffard-Donaty`_).
+- Fix plots of :class:`~pycrostates.segmentation.RawSegmentation` which raised an error for some values of ``tmin`` and ``tmax``, and support all matplotlib colormaps in the segmentation plots (:pr:`317` by `Axel Coiffard-Donaty`_).
