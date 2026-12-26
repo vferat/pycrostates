@@ -275,6 +275,20 @@ def test_rename(caplog):
     with pytest.raises(ValueError, match="Argument 'new_names' should contain"):
         ModK_.rename_clusters(new_names=alphabet + ["E"])
 
+    # Test duplicated names
+    names = list(ModK_._cluster_names)
+    with pytest.raises(ValueError, match="cluster names must be unique"):
+        ModK_.rename_clusters(new_names=["A", "A", "B", "C"])
+    with pytest.raises(ValueError, match="cluster names must be unique"):
+        ModK_.rename_clusters(mapping={names[0]: "A", names[1]: "A"})
+    with pytest.raises(ValueError, match="cluster names must be unique"):
+        ModK_.rename_clusters(mapping={names[0]: names[1]})
+    assert ModK_._cluster_names == names
+    # swapping 2 names is valid
+    ModK_.rename_clusters(mapping={names[0]: names[1], names[1]: names[0]})
+    assert ModK_._cluster_names == [names[1], names[0]] + names[2:]
+    ModK_ = ModK.copy()
+
     ModK_.rename_clusters()
     assert "Either 'mapping' or 'new_names' should not be" in caplog.text
 

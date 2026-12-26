@@ -138,16 +138,12 @@ def test_plot_cluster_centers(ModK, inst):
 def test_compute_parameters(ModK, inst):
     """Test compute_parameters method."""
     segmentation = ModK.predict(inst)
-    params = segmentation.compute_parameters(norm_gfp=False)
+    params = segmentation.compute_parameters()
     assert isinstance(params, dict)
     assert "1_dist_corr" not in params.keys()
 
-    # with normalization of GFP
-    params = segmentation.compute_parameters(norm_gfp=True)
-    assert isinstance(params, dict)
-
     # with return_dist
-    params = segmentation.compute_parameters(norm_gfp=False, return_dist=True)
+    params = segmentation.compute_parameters(return_dist=True)
     assert isinstance(params, dict)
     assert "1_dist_corr" in params.keys()
 
@@ -156,6 +152,26 @@ def test_compute_parameters(ModK, inst):
         segmentation.compute_parameters(norm_gfp=1)
     with pytest.raises(TypeError, match="must be an instance of"):
         segmentation.compute_parameters(return_dist=1)
+
+
+@pytest.mark.parametrize("norm_gfp", [True, False])
+@pytest.mark.parametrize(
+    "ModK, inst",
+    [
+        (ModK_raw, raw),
+        (ModK_epochs, epochs),
+    ],
+)
+def test_compute_parameters_norm_gfp_deprecated(ModK, inst, norm_gfp):
+    """Test that norm_gfp is deprecated and does not change the parameters."""
+    segmentation = ModK.predict(inst, min_corr=0.5)
+    assert np.any(segmentation._labels == -1)
+    expected = segmentation.compute_parameters(return_dist=True)
+    with pytest.warns(FutureWarning, match="'norm_gfp' has no effect"):
+        params = segmentation.compute_parameters(norm_gfp=norm_gfp, return_dist=True)
+    assert params.keys() == expected.keys()
+    for key, value in expected.items():
+        assert_allclose(params[key], value)
 
 
 @pytest.mark.parametrize(
@@ -226,6 +242,8 @@ def test_invalid_segmentation(Segmentation, inst, bad_inst, caplog):
     # values
     with pytest.raises(ValueError, match="number of cluster centers and cluster names"):
         Segmentation(labels, inst, cluster_centers, cluster_names[:2], None)
+    with pytest.raises(ValueError, match="cluster names must be unique"):
+        Segmentation(labels, inst, cluster_centers, ["a", "a", "b", "c"], None)
     with pytest.raises(ValueError, match="should be a 2D array"):
         Segmentation(labels, inst, cluster_centers.flatten(), cluster_names, None)
 
