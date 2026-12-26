@@ -137,3 +137,15 @@ def test_resample_random_state():
     resamples_0 = resample(raw, n_resamples=1, n_samples=500, random_state=42)[0]
     resamples_1 = resample(raw, n_resamples=1, n_samples=500, random_state=42)[0]
     assert_allclose(resamples_0._data, resamples_1._data)
+
+
+def test_resample_ch_data_independent():
+    """Test that picking channels in a resample does not affect the others."""
+    ch_data = ChData(raw.get_data(), raw.info)
+    resamples = resample(ch_data, n_resamples=3, n_samples=100, random_state=1)
+    ch_names = resamples[0].ch_names[2:5]
+    expected = [r._data[2:5, :] for r in resamples]
+    for r, data in zip(resamples, expected, strict=True):
+        r.pick(ch_names)
+        assert r.ch_names == ch_names
+        assert_allclose(r._data, data)

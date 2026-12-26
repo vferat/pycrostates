@@ -99,6 +99,20 @@ def test_ChData_picks(picks, exclude, ch_names):
     assert ch_data._data.shape[0] == len(ch_names)
 
 
+def test_ChData_does_not_share_info():
+    """Test that instances created from the same ChInfo are independent."""
+    chinfo = ch_info.copy()
+    ch_data1 = ChData(data, chinfo)
+    ch_data2 = ChData(data, chinfo)
+    ch_data1.pick(["Cz", "Oz"])
+    ch_data1.info["bads"] = ["Cz"]
+    assert ch_data1.ch_names == ["Cz", "Oz"]
+    for inst_info in (chinfo, ch_data2.info):
+        assert inst_info["ch_names"] == ch_info["ch_names"]
+        assert inst_info["bads"] == []
+    assert_allclose(ch_data2.pick(["Cz", "Oz"])._data, data[[1, 3], :])
+
+
 def test_ChData_invalid_arguments():
     """Test error raised when invalid arguments are provided to ChData."""
     with pytest.raises(TypeError, match="'data' must be an instance of ndarray"):
